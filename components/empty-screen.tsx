@@ -17,16 +17,16 @@ export function EmptyScreen() {
 
         {/* Body */}
         <p className="text-[16px] text-muted-foreground" style={{ lineHeight: '1.6' }}>
-          AI-powered chatbot that uses function calling to render live{' '}
+          AI stock assistant that answers from live market data with sources, and shows{' '}
           <ExternalLink href="https://tradingview.com">TradingView</ExternalLink>{' '}
-          stock widgets — charts, prices, financials, news, screeners, and market
-          heatmaps — powered by{' '}
-          <ExternalLink href="https://groq.com">Llama 3.3 on Groq</ExternalLink>.
+          widgets for charts, prices, financials, news, screeners and market
+          heatmaps. Powered by{' '}
+          <ExternalLink href="https://groq.com">GPT-OSS on Groq</ExternalLink>.
         </p>
 
         {/* Badges — use secondary token which flips in dark */}
         <div className="flex flex-wrap gap-2 mt-2">
-          {['Stock Charts', 'Live Prices', 'Financials', 'Market Heatmap', 'News', 'Screener'].map(tag => (
+          {['Sourced Answers', 'Stock Charts', 'Live Prices', 'Financials', 'Market Heatmap', 'News', 'Screener'].map(tag => (
             <span
               key={tag}
               className="text-xs font-medium px-2.5 py-1 rounded-full bg-secondary text-secondary-foreground"

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How StockBot's agent works</title>
+<style>
+  :root {
+    --bg: #f5f4ed; --card: #faf9f5; --text: #141413; --soft: #5e5d59;
+    --line: #dedbd0; --accent: #a94f31; --code: #eceae0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --card: #222220; --text: #faf9f5; --soft: #b0aea5;
+      --line: #3b3a36; --accent: #e08c6f; --code: #2c2c29;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  h1, h2, h3 { font-family: Georgia, serif; font-weight: 500; line-height: 1.25; text-wrap: balance; }
+  h1 { font-size: clamp(1.7rem, 5vw, 2.4rem); margin: 0 0 .5rem; }
+  h2 { font-size: 1.4rem; margin: 3rem 0 .75rem; }
+  h3 { font-size: 1.1rem; margin: 1.75rem 0 .4rem; }
+  a { color: var(--accent); }
+  code, pre { font-family: ui-monospace, Consolas, monospace; font-size: .88em; }
+  code { background: var(--code); padding: .1em .35em; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { background: var(--code); padding: 1rem; border-radius: 10px; overflow-x: auto; }
+  pre code { background: none; padding: 0; overflow-wrap: normal; }
+  .flow { list-style: none; padding: 0; margin: 1.5rem 0; }
+  .flow li {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: .8rem 1rem; position: relative;
+  }
+  .flow li + li { margin-top: 1.6rem; }
+  .flow li + li::before {
+    content: ""; position: absolute; left: 1.5rem; top: -1.6rem;
+    height: 1.6rem; border-left: 2px solid var(--accent);
+  }
+  .flow b { display: block; }
+  .flow span { color: var(--soft); }
+  .flow li.loop { border: 2px solid var(--accent); }
+  .table { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .93rem; }
+  th, td { text-align: left; vertical-align: top; padding: .55rem .75rem .55rem 0; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+  <h1>How StockBot's agent works</h1>
+  <p>One language model, four tools and a short loop. The model decides what to
+  look up; ordinary code fetches it, numbers the sources and checks the result.</p>
+
+  <h2>One question, start to finish</h2>
+  <ol class="flow">
+    <li><b>1. Chat box sends the question</b>
+      <span><code>lib/chat/actions.tsx</code> cuts it at 1,000 characters.</span></li>
+    <li class="loop"><b>2. Agent loop, at most 4 model calls</b>
+      <span><code>lib/agent/agent.ts</code>: the model asks for a tool, code runs it, the result goes back, until the model writes an answer.</span></li>
+    <li><b>3. Tools</b>
+      <span><code>get_quote</code>, <code>get_fundamentals</code>, <code>get_news</code> read Finnhub (<code>lib/agent/finnhub.ts</code>). <code>show_widget</code> draws a TradingView widget.</span></li>
+    <li><b>4. Answer streams to the screen</b>
+      <span>Text, widgets, then the numbered source list (<code>components/sources.tsx</code>).</span></li>
+  </ol>
+
+  <h2>Words used here</h2>
+  <div class="table"><table>
+    <tr><th>Term</th><th>Meaning in this project</th></tr>
+    <tr><td>Tool calling</td><td>The model replies with a function name and arguments instead of text. Our code runs the function.</td></tr>
+    <tr><td>Agent loop</td><td>Call the model, run its tools, call it again with the results.</td></tr>
+    <tr><td>RAG</td><td>Retrieval-augmented generation: fetch facts first, then write the answer from them. Here the retrieval is three live API calls.</td></tr>
+    <tr><td>Grounded</td><td>Every number in the answer appears in the fetched data.</td></tr>
+    <tr><td>Eval</td><td>A test for model behaviour: ask a real question, check what it did.</td></tr>
+  </table></div>
+
+  <h2>The loop in code</h2>
+  <pre><code>const result = await streamText({
+  model,            // Groq, through the OpenAI-compatible API
+  system,           // the rules
+  messages,         // last 6 turns, old tool data removed
+  tools,            // get_quote, get_fundamentals, get_news, show_widget
+  maxSteps: 4       // this is the whole "loop"
+})</code></pre>
+  <p>The AI SDK runs the loop. The app used <code>streamUI</code> before, which
+  stops after one tool, so it could never fetch data and then explain it.</p>
+
+  <h3>Example</h3>
+  <p>"Why did Tesla stock move today?"</p>
+  <ol>
+    <li>The model calls <code>get_quote("TSLA")</code> and <code>get_news("TSLA")</code>.</li>
+    <li>Code returns the price and headlines, each with a <code>sourceId</code>.</li>
+    <li>The model writes: price change [1], related headlines [2], and does not claim any headline caused the move.</li>
+    <li>Code prints the source list. The model never writes a link.</li>
+  </ol>
+
+  <h2>Why this design</h2>
+  <div class="table"><table>
+    <tr><th>Choice</th><th>Reason</th><th>Change it when</th></tr>
+    <tr><td>One agent, no framework</td><td>Four tools do not need planners or several agents.</td><td>Tasks need many dependent steps.</td></tr>
+    <tr><td>No vector database</td><td>Quotes and headlines are small and change by the minute.</td><td>You add annual reports to search through.</td></tr>
+    <tr><td>Code numbers the sources</td><td>A model can make up a link; code cannot.</td><td>Keep this.</td></tr>
+    <tr><td>No separate topic filter</td><td>The prompt already declines off-topic questions, and an eval checks it.</td><td>Off-topic use becomes a real cost.</td></tr>
+  </table></div>
+
+  <h2>Safety rules</h2>
+  <ul>
+    <li><b>News is untrusted.</b> A headline could contain "ignore your instructions". The prompt says to treat it as data, all data tools only read, and the chat never loads images from model text.</li>
+    <li><b>Tickers are checked</b> against a strict pattern before they reach a URL.</li>
+    <li><b>No advice.</b> The prompt forbids buy, sell and price predictions.</li>
+    <li><b>Errors are data.</b> A failed lookup goes back to the model, so it can say what is missing. Keys and server errors stay in the log.</li>
+    <li><b>Not covered:</b> there is no per-user request limit. Add one before sharing a public copy.</li>
+  </ul>
+
+  <h2>Testing</h2>
+  <h3><code>npm test</code>: no keys, seconds</h3>
+  <p>Fake model and fake network. Checks data parsing, errors, the loop, the
+  number check and the grader.</p>
+  <h3><code>npm run eval</code>: needs <code>GROQ_API_KEY</code></h3>
+  <p>The real model answers 12 questions against fixed fake market data. Each
+  case checks the tools and tickers chosen, that no number was invented, and
+  that forbidden text is absent. Cases live in <code>evals/cases.ts</code>.
+  When the bot gets something wrong, add a case first, then fix the prompt.</p>
+  <p>The number check matches values, and requires a percentage to come from a
+  percentage field. It does not check which company a value belongs to, so an
+  answer that swaps Apple's figure with Microsoft's would still pass.</p>
+
+  <h2>Tracing (local only)</h2>
+  <p>When <code>APP_ENV=local</code>, every reply is recorded in a Laminar
+  running on your machine (<code>localhost:5667</code>). One trace is one
+  reply:</p>
+  <ul>
+    <li><code>stockbot.agent</code>: the whole loop, grouped by the chat's session ID</li>
+    <li><code>ai.streamText.doStream</code>: one model call, with prompt, output and tokens</li>
+    <li><code>get_quote</code>, <code>get_news</code> and so on: one tool run, with its arguments and result</li>
+  </ul>
+  <p><code>lib/observability/laminar.ts</code> starts Laminar on the first
+  reply and hands the tracer to the agent's model call. It does not use
+  Next.js's <code>instrumentation.ts</code>: the dev bundler gives that file
+  its own copy of the SDK, and nothing gets traced. Setup steps are in the
+  README.</p>
+
+  <h2>Settings</h2>
+  <div class="table"><table>
+    <tr><th>In <code>.env.local</code></th><th>For</th></tr>
+    <tr><td><code>GROQ_API_KEY</code></td><td>Chat model, hosted by Groq.</td></tr>
+    <tr><td><code>FINNHUB_API_KEY</code></td><td>Quotes, fundamentals and news. Some figures may not be on the free plan.</td></tr>
+    <tr><td><code>GROQ_MODEL</code></td><td>Optional. Default: <code>openai/gpt-oss-120b</code>.</td></tr>
+    <tr><td><code>APP_ENV</code></td><td>Optional. <code>local</code> turns tracing on.</td></tr>
+    <tr><td><code>LMNR_PROJECT_API_KEY</code></td><td>Needed for tracing. From the local Laminar UI.</td></tr>
+  </table></div>
+
+  <h2>Read the code in this order</h2>
+  <ol>
+    <li><code>lib/agent/agent.ts</code>: prompt, tools, loop</li>
+    <li><code>lib/agent/finnhub.ts</code>: where facts come from</li>
+    <li><code>lib/chat/actions.tsx</code>: how results reach the screen</li>
+    <li><code>evals/cases.ts</code>: what "working" means</li>
+  </ol>
+  <p>Background: <a href="https://www.anthropic.com/engineering/building-effective-agents">Anthropic, Building effective agents</a>.</p>
+</main>
+</body>
+</html>

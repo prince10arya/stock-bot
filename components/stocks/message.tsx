@@ -42,6 +42,8 @@ export function BotMessage({
           className="prose break-words dark:prose-invert prose-p:leading-relaxed prose-pre:p-0"
           remarkPlugins={[remarkGfm, remarkMath]}
           components={{
+            // Model output can be steered by news text; never load its images.
+            img: () => null,
             p({ children }) {
               return <p className="mb-2 last:mb-0">{children}</p>
             },

@@ -6,6 +6,8 @@
     "strict": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "target": "es2017",
     "incremental": true,
     "esModuleInterop": true,
     "module": "esnext",

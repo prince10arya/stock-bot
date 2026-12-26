@@ -32,7 +32,7 @@
 
 ## Project Overview
 
-StockBot is a **Generative UI chatbot** built on the Vercel AI SDK RSC (`ai/rsc`) framework. The user types a natural language question about stocks or markets; the LLM (Llama 3.3 70B running on Groq) decides which TradingView widget to render and streams both the widget and a short caption back to the user — all in real time.
+StockBot is a **Generative UI chatbot** built on the Vercel AI SDK RSC (`ai/rsc`) framework. The agent (gpt-oss-120b on Groq, with tool calling) fetches market data, answers with sources and shows TradingView widgets. See [`docs/architecture.html`](./docs/architecture.html).
 
 **Key capabilities:**
 
@@ -58,8 +58,8 @@ StockBot is a **Generative UI chatbot** built on the Vercel AI SDK RSC (`ai/rsc`
 | Framework | Next.js (App Router, Turbopack) | 14.2.4 |
 | Language | TypeScript | ^5.5.2 |
 | AI SDK | Vercel AI SDK (`ai`) | ^3.2.16 |
-| LLM Provider | Groq (via `@ai-sdk/openai` compat layer) | ^0.0.34 |
-| LLM Model | `llama-3.3-70b-versatile` | — |
+| LLM Provider | Groq API (OpenAI-compatible, via `@ai-sdk/openai`) | 0.0.66 |
+| LLM Model | `openai/gpt-oss-120b` (override: `GROQ_MODEL`) | — |
 | UI Components | Radix UI primitives + shadcn/ui convention | ^1–2.x |
 | Styling | Tailwind CSS | ^3.4.4 |
 | Animations | Framer Motion | ^11.2.12 |
@@ -122,7 +122,7 @@ stockbot-on-groq/
 │
 ├── lib/
 │   ├── chat/
-│   │   └── actions.tsx           # ⭐ Core AI logic — ALL tool definitions, AI state, Groq client
+│   │   └── actions.tsx           # Server action: streams the agent into the chat
 │   ├── hooks/
 │   │   ├── use-copy-to-clipboard.tsx
 │   │   ├── use-enter-submit.tsx
@@ -144,135 +144,22 @@ stockbot-on-groq/
 
 ## Architecture
 
-```
-Browser (Client)
-│
-│  useUIState()  ←─────────────────────────────────────────┐
-│  useAIState()                                            │
-│  useActions() → submitUserMessage(text)                  │
-│       │                                                  │
-│  React RSC streaming ──────────────────────────────────►│
-│                                                         │
-│                    Next.js Server (RSC)                 │
-│                    ┌──────────────────────────────────┐ │
-│                    │  submitUserMessage()              │ │
-│                    │    ├─ MutableAIState.update()    │ │
-│                    │    ├─ createOpenAI (Groq compat) │ │
-│                    │    ├─ streamUI(model, tools)     │ │
-│                    │    │   └─ LLM picks a tool       │ │
-│                    │    │       └─ generate*()        │ │
-│                    │    │           ├─ yield <Spinner> │ │
-│                    │    │           ├─ aiState.done() │ │
-│                    │    │           ├─ generateCaption│ │ (2nd LLM call)
-│                    │    │           └─ return <Widget>│ │
-│                    │    └─ return { id, display }     │ │
-│                    └──────────────────────────────────┘ │
-│                                                         │
-└─────────────────────────────────────────────────────────┘
-```
-
-### Key Patterns
-
-- **Generative UI (RSC)**: The server streams React nodes (not just text) back to the client. Widget components are rendered on the server and hydrated on the client.
-- **Dual LLM calls per tool use**: `submitUserMessage` calls the LLM once for tool selection, then `generateCaption` makes a *second* call for the accompanying text description.
-- **Mutable AI State**: `getMutableAIState()` is used to append messages (including tool-call + tool-result pairs) to the conversation history, keeping the multi-turn context accurate.
-- **Groq via OpenAI compat**: The `@ai-sdk/openai` `createOpenAI()` is pointed at `https://api.groq.com/openai/v1` with the Groq API key, reusing the OpenAI SDK wire protocol.
-
----
+One model, four tools, at most four model calls per question. Full explanation: [`docs/architecture.html`](./docs/architecture.html).
 
 ## Data Flow
 
-```
-User types message
-       │
-       ▼
-PromptForm → submitUserMessage(content)                  [client action call]
-       │
-       ▼
-aiState.update() ─ appends user message to history
-       │
-       ▼
-streamUI(groq model, tools)                              [server, streaming]
-       │
-       ├─ LLM returns plain text → BotMessage (streamed)
-       │
-       └─ LLM calls a tool (e.g. showStockChart)
-              │
-              ├─ yield <BotCard><></> </BotCard>          [immediate spinner]
-              │
-              ├─ aiState.done() ─ appends tool-call + tool-result
-              │
-              ├─ generateCaption()                        [2nd Groq call, await]
-              │
-              └─ return <BotCard>
-                           <StockChart .../>
-                           {caption}
-                         </BotCard>                      [final streamed UI]
-```
-
----
+`PromptForm → submitUserMessage → runAgent (model ⇄ tools) → text, widgets, sources`
 
 ## Core Modules
 
-### `lib/chat/actions.tsx`
-
-The **heart of the application** — a single 848-line server file that owns:
-
-| Concern | Details |
+| File | Job |
 |---|---|
-| Groq client | `createOpenAI({ baseURL: 'https://api.groq.com/openai/v1', apiKey })` — created inline in two places |
-| Model constants | `MODEL = 'llama-3.3-70b-versatile'`, `TOOL_MODEL = 'llama-3.3-70b-versatile'` |
-| `AIState` type | `{ chatId: string; messages: Message[] }` |
-| `UIState` type | `{ id: string; display: React.ReactNode }[]` |
-| `generateCaption()` | Async fn — takes `symbol`, `comparisonSymbols`, `toolName`, `aiState`; makes a non-streaming LLM call and returns a 2–3 sentence description |
-| `submitUserMessage()` | Server action — orchestrates the full tool-calling + streaming pipeline |
-| Tool definitions | 9 tools defined inline (see [AI Tools Reference](#ai-tools-reference)) |
-| `AI` export | `createAI<AIState, UIState>({ actions, initialUIState, initialAIState })` — the RSC AI context |
-
-**System prompt** (used in `submitUserMessage`):
-> "You are a stock market conversation bot. You can provide the user information about stocks include prices and charts in the UI. You do not have access to any information and should only provide information by calling functions."
-
-**Caption system prompt** (used in `generateCaption`):
-> Similar to above, but instructs the model to generate a 2–3 sentence natural language caption to accompany the widget already shown.
-
----
-
-### `lib/types.ts`
-
-```ts
-type Message = CoreMessage & { id: string }
-
-interface Chat {
-  id: string; title: string; createdAt: Date
-  userId: string; path: string
-  messages: Message[]; sharePath?: string
-}
-
-type ServerActionResult<Result> = Promise<Result | { error: string }>
-
-interface Session { user: { id: string; email: string } }
-interface AuthResult { type: string; message: string }
-interface User { id: string; email: string; password: string; salt: string }
-```
-
-> **Note:** `Chat`, `Session`, `AuthResult`, and `User` types are defined but not actively used in the current (auth-free) version of the app — they are scaffolding for a future auth layer.
-
----
-
-### `lib/utils.ts`
-
-| Export | Purpose |
-|---|---|
-| `cn(...inputs)` | Merges Tailwind classes via `clsx` + `tailwind-merge` |
-| `nanoid` | Custom 7-char alphanumeric ID generator |
-| `fetcher<JSON>()` | Typed `fetch` wrapper with error extraction |
-| `formatDate(input)` | Formats a date to `"Month DD, YYYY"` |
-| `formatNumber(value)` | Formats a number as USD currency |
-| `runAsyncFnWithoutBlocking(fn)` | Fire-and-forget async call |
-| `sleep(ms)` | Promise-based delay |
-| `getStringFromBuffer(buffer)` | ArrayBuffer → hex string (for auth/crypto) |
-| `ResultCode` (enum) | String codes for auth result states |
-| `getMessageFromCode(code)` | Maps `ResultCode` → human-readable message |
+| `lib/agent/agent.ts` | System prompt, tools, agent loop, history trimming, error messages |
+| `lib/agent/finnhub.ts` | Quote, fundamentals and news from Finnhub |
+| `lib/agent/grounding.ts` | Finds numbers in an answer that the data does not support |
+| `lib/chat/actions.tsx` | Server action: streams the agent's output into the chat |
+| `lib/observability/laminar.ts` | Local-only Laminar tracing, started by the first reply |
+| `evals/` | Questions, grader and runner for `npm run eval` |
 
 ---
 
@@ -380,21 +267,12 @@ Defines the four message wrapper components:
 
 ## AI Tools Reference
 
-All 9 tools are defined inside `submitUserMessage` in `lib/chat/actions.tsx`. Each is a Zod-validated tool with a `generate` async generator.
-
-| Tool Name | Description | Parameters |
-|---|---|---|
-| `showStockChart` | Shows a stock chart; optionally overlays multiple tickers | `symbol: string`, `comparisonSymbols: { symbol, position }[]` |
-| `showStockPrice` | Shows real-time price + price history | `symbol: string` |
-| `showStockFinancials` | Shows company financial statements | `symbol: string` |
-| `showStockNews` | Shows latest news & events for a stock/crypto | `symbol: string` |
-| `showStockScreener` | Opens a generic stock screener | _(no params)_ |
-| `showMarketOverview` | Shows stocks, futures, bonds, forex overview | _(no params)_ |
-| `showMarketHeatmap` | Shows sector heatmap (preferred over MarketOverview for stocks) | _(no params)_ |
-| `showETFHeatmap` | Shows ETF heatmap (preferred over MarketOverview for ETFs) | _(no params)_ |
-| `showTrendingStocks` | Shows top gaining, losing, and most-active stocks today | _(no params)_ |
-
-**Cryptocurrency note:** All crypto tickers must have `"USD"` appended (e.g. `DOGE` → `DOGEUSD`). This is enforced via the system prompt.
+| Tool | Returns |
+|---|---|
+| `get_quote` | Price, change, day range |
+| `get_fundamentals` | Market cap, P/E, EPS, margins, 52-week range |
+| `get_news` | Five newest headlines from the last 7 days |
+| `show_widget` | chart, price, financials, news, screener, market_overview, market_heatmap, etf_heatmap, trending |
 
 ---
 
@@ -416,9 +294,11 @@ Located in `lib/hooks/`:
 
 | Variable | Required | Description |
 |---|---|---|
-| `GROQ_API_KEY` | ✅ Yes | API key from [console.groq.com](https://console.groq.com) |
-
-The app checks for this key in `app/actions.ts` (`checkApiKey`) and surfaces a `<MissingApiKeyBanner>` to the user if missing. The key is read server-side in `lib/chat/actions.tsx` via `process.env.GROQ_API_KEY`.
+| `GROQ_API_KEY` | Yes | Chat model |
+| `FINNHUB_API_KEY` | For data answers | Quotes, fundamentals, news |
+| `GROQ_MODEL` | No | Another Groq model with tool calling |
+| `APP_ENV` | No | `local` turns on Laminar tracing (so does `NODE_ENV=local` set in the shell) |
+| `LMNR_PROJECT_API_KEY` | For tracing | Project key from the local Laminar UI |
 
 ---
 
@@ -439,6 +319,10 @@ npm run preview
 npm run lint
 npm run lint:fix
 
+# Tests and evals
+npm test
+npm run eval
+
 # Type checking
 npm run type-check
 
@@ -451,17 +335,7 @@ npm run format:check
 
 ## Known Architectural Issues
 
-The following friction points exist in the current codebase (surfaced by the `improve-codebase-architecture` skill analysis):
-
-| # | Issue | Affected Files | Severity |
-|---|---|---|---|
-| 1 | **God-module `actions.tsx`** — all 9 tools, Groq client, state mutations, and AI context in one 848-line file | `lib/chat/actions.tsx` | 🔴 High |
-| 2 | **Groq client constructed twice** — `createOpenAI(...)` called separately in `generateCaption` and `submitUserMessage` | `lib/chat/actions.tsx` L60, L190 | 🟠 Medium |
-| 3 | **System prompt duplication** — tool list described in both the routing prompt and the caption prompt independently | `lib/chat/actions.tsx` L74–146, L199–217 | 🟠 Medium |
-| 4 | **10 shallow TradingView wrappers** — each is a pass-through `<script>` injector; all could be one `TradingViewWidget` with a `variant` prop | `components/tradingview/*.tsx` | 🟡 Low |
-| 5 | **`aiState.done()` pattern repeated 9× verbatim** — only `toolName` and `args` differ per tool | `lib/chat/actions.tsx` (each tool block) | 🟠 Medium |
-| 6 | **Unused auth types** — `Chat`, `User`, `AuthResult`, `Session`, `ResultCode`, `getMessageFromCode` are defined but have no live callers | `lib/types.ts`, `lib/utils.ts` | 🟡 Low |
-
----
-
-*Generated by Antigravity — 2026-04-26*
+- No per-user request limit.
+- The UI still uses `ai/rsc`, which Vercel marks experimental.
+- The 10 TradingView wrappers repeat the same script-loading code.
+- `Chat`, `User` and `Session` types are unused.

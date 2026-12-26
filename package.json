@@ -9,12 +9,15 @@
     "preview": "next build && next start",
     "seed": "node -r dotenv/config ./scripts/seed.mjs",
     "type-check": "tsc --noEmit",
+    "test": "node --test \"lib/**/*.test.ts\" \"evals/**/*.test.ts\"",
+    "eval": "node --env-file-if-exists=.env --env-file-if-exists=.env.local evals/run.ts",
     "format:write": "prettier --write \"{app,lib,components}/**/*.{ts,tsx,mdx}\" --cache",
     "format:check": "prettier --check \"{app,lib,components}**/*.{ts,tsx,mdx}\" --cache"
   },
   "dependencies": {
     "@ai-sdk/openai": "0.0.66",
     "@ai-sdk/ui-utils": "0.0.50",
+    "@lmnr-ai/lmnr": "^0.9.13",
     "@radix-ui/react-alert-dialog": "^1.1.1",
     "@radix-ui/react-dialog": "^1.1.1",
     "@radix-ui/react-dropdown-menu": "^2.1.1",

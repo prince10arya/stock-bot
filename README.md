@@ -19,18 +19,17 @@
 
 ## Overview
 
-StockBot is an AI-powered chatbot that leverages Llama3 70b on Groq, Vercel’s AI SDK, and TradingView’s live widgets to respond in conversation with live, interactive charts and interfaces specifically tailored to your requests. Groq's speed makes tool calling and providing a response near instantaneous, allowing for a sequence of two API calls with separate specialized prompts to return a response.
+StockBot is an AI stock assistant. OpenAI’s gpt-oss-120b, hosted by Groq, calls tools to fetch live quotes, fundamentals and news from Finnhub, answers from that data with numbered sources, and shows live TradingView widgets. How it works: [docs/architecture.html](docs/architecture.html).
 
 > [!IMPORTANT]
 >  Note: StockBot may provide inaccurate information and does not provide investment advice. It is for entertainment and instructional use only.
 
 ## Features
 
-- 🤖 **Real-time AI Chatbot**: Engage with AI powered by Llama3 70b to request stock news, information, and charts through natural language conversation
-- 📊 **Interactive Stock Charts**: Receive near-instant, context-aware responses with interactive TradingView charts that host live data
-- 🔄 **Adaptive Interface**: Dynamically render TradingView UI components for financial interfaces tailored to your specific query
-- ⚡ **Groq-Powered Performance**: Leverage Groq's cutting-edge inference technology for near-instantaneous responses and seamless user experience
-- 🌐 **Multi-Asset Market Coverage**: Access comprehensive data and analysis across stocks, forex, bonds, and cryptocurrencies
+- **Answers from real data**: "Why did Tesla move today?" is answered from the price and recent headlines, with sources.
+- **Tested AI behaviour**: an eval set checks tool choice, ticker choice and invented numbers.
+- **Interactive widgets**: charts, prices, financials, news, screener and heatmaps.
+- **Multi-asset widgets**: stocks, forex, bonds and crypto (live data answers cover stocks).
 
 ## Interfaces
 | Description | Widget |
@@ -47,25 +46,43 @@ StockBot is an AI-powered chatbot that leverages Llama3 70b on Groq, Vercel’s 
 
 ## Quickstart
 
-> [!IMPORTANT]
-
-> you can run StockBot locally using the quickstart instructions.
-
-
-You will need a Groq API Key to run the application. You can obtain one [here on the Groq console](https://console.groq.com/keys).
-
-To get started locally, you can run the following:
+You need an [Groq API key](https://console.groq.com/keys) for the model and a [Finnhub key](https://finnhub.io/register) for market data.
 
 ```bash
 cp .env.example .env.local
 ```
 
-Add your Groq API key to .env.local, then run:
+Add both keys to `.env.local`, then run:
 
 ```bash
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
 
-Your app should now be running on [localhost:3000](http://localhost:3000/).
+The app runs on [localhost:3000](http://localhost:3000/).
 
+## Tracing (local only)
+
+See each reply's model calls, tool calls and timings in [Laminar](https://github.com/lmnr-ai/lmnr) running in Docker.
+
+1. Start Laminar. It needs ports 5667 (UI), 8000 and 8001.
+2. Open [localhost:5667](http://localhost:5667), then in your project go to Settings → Project API Keys and create a key.
+3. Add to `.env.local`:
+
+   ```
+   APP_ENV=local
+   LMNR_PROJECT_API_KEY=your-key
+   ```
+
+4. Restart `npm run dev` and ask a question. The server log shows `Laminar tracing on`, and the trace appears in the UI within a few seconds.
+
+Setting `NODE_ENV=local` in the shell also turns it on, but Next.js warns about it, and it ignores `NODE_ENV` in `.env` files. Traces go to `localhost` only and include the chat text. A wrong key fails without any message: if no traces appear, check the key first.
+
+## Tests
+
+Node 22.18 or newer.
+
+```bash
+npm test       # no keys needed
+npm run eval   # real model, needs GROQ_API_KEY
+```

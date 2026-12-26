@@ -31,9 +31,9 @@ export function ChatPanel({
 
   const exampleMessages = [
     {
-      heading: 'What is the price',
-      subheading: 'of Apple Inc.?',
-      message: 'What is the price of Apple stock?'
+      heading: 'Why did Tesla',
+      subheading: 'move today?',
+      message: 'Why did Tesla stock move today?'
     },
     {
       heading: 'Show me a stock chart',
@@ -46,9 +46,9 @@ export function ChatPanel({
       message: `What are some recent events about Amazon?`
     },
     {
-      heading: `What are Microsoft's`,
-      subheading: 'latest financials?',
-      message: `What are Microsoft's latest financials?`
+      heading: 'Compare Apple and Microsoft',
+      subheading: 'on valuation',
+      message: 'Compare the valuation of AAPL and MSFT'
     },
     {
       heading: 'How is the stock market',
